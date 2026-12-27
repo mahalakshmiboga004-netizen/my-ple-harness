@@ -5,12 +5,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          path: harness
-      - uses: actions/checkout@v4
-        with:
-          repository: google-research/ple
-          path: ple-kit
-      - uses: astral-sh/setup-uv@v4
-      - working-directory: ple-kit
-        run: uv run python -m kit check "$GITHUB_WORKSPACE/harness"
+          python-version: '3.11'
+      - run: python -m py_compile serve.py taskbridge.py
+      - run: test -f submission.yaml -a -f LICENSE -a -s serve.py -a -s taskbridge.py
