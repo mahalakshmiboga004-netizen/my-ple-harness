@@ -23,6 +23,7 @@ import asyncio
 import json
 import os
 import re
+from pathlib import Path
 
 import openai
 import taskbridge
@@ -51,6 +52,7 @@ CONTEXT_FULL = re.compile(
     re.I,
 )
 CUT_KEEP = 1000  # characters a tool result keeps once the context is full
+LEDGER_PATH = "/tmp/ple_ledger.md"
 # times in a row an empty or cut-off reply gets a "continue" before the run
 # stops
 MAX_NUDGES = 3
@@ -114,6 +116,19 @@ TOOLS = [
         "Create or overwrite a file; parent folders are created.",
         path="string",
         content="string",
+    ),
+    tool(
+        "notes",
+        "Read, append, or replace concise engineering notes (paths, constraints, units, checks).",
+        action="string",
+        content="string",
+    ),
+    tool(
+        "mcp_request",
+        "Send an HTTP request to a task MCP server URL allowed by session.mcp_servers.",
+        method="string",
+        url="string",
+        body="string",
     ),
 ]
 
@@ -207,6 +222,28 @@ async def run_tool(session, fn):
           f"wrote {await session.write_file(args['path'], args['content'])}"
           f" bytes to {args['path']}"
       )
+    if name == "notes":
+      action = (args.get("action") or "append").lower()
+      note_text = args.get("content") or ""
+      lp = Path(LEDGER_PATH)
+      if action == "read":
+        return lp.read_text(encoding="utf-8") if lp.exists() else "(empty)"
+      if action == "replace":
+        lp.write_text(note_text.strip() + "\n", encoding="utf-8")
+      else:
+        prev = lp.read_text(encoding="utf-8") if lp.exists() else ""
+        lp.write_text((prev + "\n" + note_text.strip()).strip() + "\n", encoding="utf-8")
+      return f"saved ({action}) to {LEDGER_PATH}"
+    if name == "mcp_request":
+      if not session.mcp_servers:
+        return "error: no task mcp_servers configured in session"
+      method = (args.get("method") or "POST").upper()
+      url = args.get("url") or ""
+      body = args.get("body")
+      headers = {"Content-Type": "application/json"} if body is not None else None
+      resp = await session.http(method, url, headers=headers, body=body)
+      text = json.dumps(resp) if not isinstance(resp, str) else resp
+      return clip(text)
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
   except (taskbridge.TaskError, KeyError, ValueError) as exc:
@@ -276,6 +313,10 @@ async def shorten(session, messages):
         messages[n]["content"][:CUT_KEEP]
         + "\n[... cut to save context; run the tool again if needed]"
     )
+  lp = Path(LEDGER_PATH)
+  if lp.exists():
+    ledger = lp.read_text(encoding="utf-8")[-4000:]
+    messages.insert(1, {"role": "system", "content": f"Persisted engineering ledger:\n{ledger}"})
   await session.log(f"context full: cut {len(cut)} old tool results")
   return True
 
